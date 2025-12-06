@@ -1,0 +1,163 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- USERS ----------
+    match /users/{userId} {
+      // Any authenticated user can read profiles
+      allow read: if request.auth != null;
+
+      // Only owner can write to their profile
+      allow write: if request.auth != null && request.auth.uid == userId;
+
+      // Admin override
+      allow read, write: if request.auth != null &&
+        (
+          request.auth.token.email == 'admin@thriftx.com' ||
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin','superadmin']
+        );
+    }
+
+    // ---------- PRODUCTS ----------
+    match /products/{productId} {
+      allow read: if true;
+
+      allow create: if request.auth != null &&
+        request.resource.data.keys().hasAll(['sellerId','title','price']) &&
+        request.resource.data.sellerId == request.auth.uid;
+
+      allow update: if request.auth != null &&
+        (
+          request.auth.uid == resource.data.sellerId ||
+          request.auth.token.email == 'admin@thriftx.com' ||
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+        );
+
+      allow delete: if request.auth != null &&
+        (
+          request.auth.uid == resource.data.sellerId ||
+          request.auth.token.email == 'admin@thriftx.com' ||
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+        );
+
+      match /reviews/{reviewId} {
+        allow read: if true;
+        allow create: if request.auth != null &&
+          request.resource.data.keys().hasAll(['rating','text','userId','userName','createdAt']) &&
+          request.resource.data.userId == request.auth.uid;
+        allow update, delete: if request.auth != null && (
+          request.auth.uid == resource.data.userId ||
+          request.auth.token.email == 'admin@thriftx.com' ||
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin','superadmin']
+        );
+      }
+    }
+
+    // ---------- ORDERS ----------
+    // Documents must contain buyerId and sellerId (your code already does this).
+    match /orders/{orderId} {
+      // Create: only allow creation if buyerId in request matches auth.uid (server/admin may also create)
+      allow create: if request.auth != null &&
+        request.resource.data.keys().hasAll(['buyerId','sellerId','items','total','createdAt']) &&
+        request.resource.data.buyerId == request.auth.uid ||
+        (request.auth != null && request.auth.token.email == 'admin@thriftx.com');
+
+      // Get a single order: buyer, seller, or admin can read
+      allow get: if request.auth != null && (
+        request.auth.uid == resource.data.buyerId ||
+        request.auth.uid == resource.data.sellerId ||
+        request.auth.token.email == 'admin@thriftx.com' ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+      );
+
+      allow list: if request.auth != null;
+
+      // Update: seller or admin can update; allow buyer only limited update (e.g., cancel) — adjust as needed
+      allow update: if request.auth != null && (
+        // seller/admin can update freely
+        request.auth.uid == resource.data.sellerId ||
+        request.auth.token.email == 'admin@thriftx.com' ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
+        // buyer may only set status to 'cancelled' and not modify other fields
+        (request.auth.uid == resource.data.buyerId
+          && request.resource.data.keys().hasOnly(resource.data.keys().union(['status']))
+          && request.resource.data.status == 'cancelled')
+      );
+
+      // Delete: only admin
+      allow delete: if request.auth != null && (
+        request.auth.token.email == 'admin@thriftx.com' ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+      );
+    }
+
+    // ---------- CARTS ----------
+    match /carts/{userId}/items/{itemId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // ---------- CATEGORIES ----------
+    match /categories/{categoryId} {
+      allow read: if true;
+      allow write: if request.auth != null &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // ---------- COUPONS ----------
+    match /coupons/{couponId} {
+      allow read: if true;
+      // Only admins can create/write coupons
+      allow write: if request.auth != null && (
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin','superadmin'] ||
+        request.auth.token.email == 'admin@thriftx.com'
+      );
+    }
+
+    // ---------- COUPON USAGES ----------
+    // Doc ID pattern expected: "<uid>_<COUPONCODE>"
+    match /coupon_usages/{usageId} {
+      // Read: owner or admin
+      allow read: if request.auth != null && (
+        usageId.matches('^' + request.auth.uid + '_.*') ||
+        request.auth.token.email == 'admin@thriftx.com' ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+      );
+
+      // Create / Update / Write: owner only, and request.resource must have userId == auth.uid
+      allow create, update, write: if request.auth != null &&
+        usageId.matches('^' + request.auth.uid + '_.*') &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.couponCode is string;
+    }
+
+    // ---------- PRODUCT COUPON USAGES ----------
+    // Tracks which coupons were applied to which products in orders
+    match /product_coupon_usages/{usageId} {
+      // Read: seller (who owns the product), buyer, or admin
+      allow read: if request.auth != null && (
+        request.auth.uid == resource.data.sellerId ||
+        request.auth.uid == resource.data.userId ||
+        request.auth.token.email == 'admin@thriftx.com' ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin','superadmin']
+      );
+
+      // Create: anyone authenticated (tracked during checkout)
+      allow create: if request.auth != null &&
+        request.resource.data.keys().hasAll(['productId', 'sellerId', 'couponCode', 'userId', 'orderId']);
+
+      // Update / Delete: admin only
+      allow update, delete: if request.auth != null && (
+        request.auth.token.email == 'admin@thriftx.com' ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin','superadmin']
+      );
+    }
+
+    // ---------- OPTIONAL ADMIN FALLBACK ----------
+    // Keep an explicit admin-only fallback if you want — but be careful: missing collection-specific rules will be denied for non-admins.
+    match /{document=**} {
+      allow read, write: if false; // safest default: deny everything not explicitly allowed
+      // or to keep an admin-only fallback, uncomment next line instead:
+      // allow read, write: if request.auth != null && request.auth.token.email == 'admin@thriftx.com';
+    }
+  }
+}
