@@ -1,5 +1,7 @@
 # ThriftX - Sustainable Fashion Marketplace
 
+> **Repository status:** Earlier ThriftX project snapshot. For the maintained marketplace, architecture, security hardening and current setup instructions, use [thriftx-ecommerce-marketplace](https://github.com/retrostyler/thriftx-ecommerce-marketplace). Do not deploy this older snapshot as a production application; it does not include the current security changes.
+
 A fully functional sustainable fashion thrift store marketplace built with React and Firebase, designed for buying and selling pre-loved fashion items online. Focused on promoting circular fashion and reducing textile waste.
 
 ## 🌟 Features
